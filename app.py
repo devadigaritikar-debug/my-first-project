@@ -1,91 +1,125 @@
-from sklearn.feature_extraction.text import TfidfVectorizer
-from sklearn.metrics.pairwise import cosine_similarity
+
 import streamlit as st
 import PyPDF2
 import docx
 import re
-import json
+import io
+import pandas as pd
 
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
 
-# Page configuration
+# ---------------- PAGE CONFIGURATION ----------------
+
 st.set_page_config(
     page_title="AI Resume Analyzer",
     page_icon="📄",
     layout="wide"
 )
 
-# Skills database
+st.title("📄 AI-Powered Resume Analyzer")
+
+st.write(
+    "Upload multiple resumes and compare candidates "
+    "against a single job description."
+)
+
+
+# ---------------- SKILLS DATABASE ----------------
+
 SKILLS = [
-    "python", "java", "c++", "javascript", "html",
-    "css", "react", "node.js", "sql", "mysql",
-    "mongodb", "machine learning", "deep learning",
-    "artificial intelligence", "data science",
-    "pandas", "numpy", "scikit-learn",
+    "python", "java", "c++", "javascript", "c",
+    "html", "css", "react", "node.js",
+    "sql", "mysql", "mongodb", "postgresql",
     "flask", "django", "streamlit",
-    "aws", "azure", "docker", "git",
-    "communication", "leadership",
-    "problem solving", "teamwork",
-    "project management", "excel"
+    "machine learning", "deep learning",
+    "artificial intelligence", "data science",
+    "pandas", "numpy", "tensorflow",
+    "pytorch", "git", "github",
+    "rest api", "aws", "azure",
+    "docker", "kubernetes",
+    "communication", "teamwork",
+    "leadership", "problem solving"
 ]
 
 
-# Extract text from PDF
-def extract_pdf(file):
-    reader = PyPDF2.PdfReader(file)
-    text = ""
+# ---------------- RESUME TEXT EXTRACTION ----------------
 
-    for page in reader.pages:
-        text += page.extract_text() or ""
+def extract_resume_text(uploaded_file):
 
-    return text
+    file_name = uploaded_file.name.lower()
 
+    try:
 
-# Extract text from DOCX
-def extract_docx(file):
-    document = docx.Document(file)
-    return "\n".join(
-        paragraph.text for paragraph in document.paragraphs
-    )
+        if file_name.endswith(".pdf"):
 
+            reader = PyPDF2.PdfReader(uploaded_file)
 
-# Extract resume text
-def extract_resume(file):
-    if file.name.lower().endswith(".pdf"):
-        return extract_pdf(file)
+            text = ""
 
-    elif file.name.lower().endswith(".docx"):
-        return extract_docx(file)
+            for page in reader.pages:
+                text += page.extract_text() or ""
 
-    elif file.name.lower().endswith(".txt"):
-        return file.read().decode("utf-8", errors="ignore")
+            return text
+
+        elif file_name.endswith(".docx"):
+
+            document = docx.Document(uploaded_file)
+
+            return "\n".join(
+                paragraph.text
+                for paragraph in document.paragraphs
+            )
+
+        elif file_name.endswith(".txt"):
+
+            return uploaded_file.getvalue().decode(
+                "utf-8",
+                errors="ignore"
+            )
+
+    except Exception as e:
+
+        raise ValueError(str(e))
 
     return ""
 
 
-# Extract skills from text
+# ---------------- SKILL EXTRACTION ----------------
+
 def extract_skills(text):
+
     text = text.lower()
+
     found_skills = []
 
     for skill in SKILLS:
-        pattern = r"(?<!\w)" + re.escape(skill) + r"(?!\w)"
+
+        pattern = (
+            r"(?<![a-z0-9+#.])"
+            + re.escape(skill)
+            + r"(?![a-z0-9+#])"
+        )
 
         if re.search(pattern, text):
+
             found_skills.append(skill)
 
     return found_skills
 
 
-# Calculate similarity
-def calculate_similarity(resume, job_description):
-    vectorizer = TfidfVectorizer(stop_words="english")
+# ---------------- RESUME ANALYSIS ----------------
+
+def analyze_resume(resume_text, job_description):
+
+    vectorizer = TfidfVectorizer(
+        stop_words="english"
+    )
 
     vectors = vectorizer.fit_transform([
-        resume,
-        job_description
+        job_description,
+        resume_text
     ])
 
     similarity = cosine_similarity(
@@ -93,173 +127,292 @@ def calculate_similarity(resume, job_description):
         vectors[1:2]
     )[0][0]
 
-    return round(similarity * 100, 2)
+    match_score = round(similarity * 100, 2)
 
+    job_skills = extract_skills(job_description)
 
-# Generate suggestions
-def generate_suggestions(missing_skills, similarity):
-    suggestions = []
+    resume_skills = extract_skills(resume_text)
 
-    if missing_skills:
-        suggestions.append(
-            "Consider developing these missing skills: "
-            + ", ".join(missing_skills)
-        )
+    matched_skills = [
+        skill for skill in job_skills
+        if skill in resume_skills
+    ]
 
-    if similarity < 40:
-        suggestions.append(
-            "Your resume has low similarity with the job description. "
-            "Highlight more relevant experience and keywords."
-        )
+    missing_skills = [
+        skill for skill in job_skills
+        if skill not in resume_skills
+    ]
 
-    elif similarity < 70:
-        suggestions.append(
-            "Improve your resume by adding more relevant projects "
-            "and technical skills."
-        )
+    if match_score >= 75:
+        status = "Strong Match"
+
+    elif match_score >= 50:
+        status = "Moderate Match"
 
     else:
-        suggestions.append(
-            "Your resume has good similarity with the job description. "
-            "Continue improving your achievements and experience sections."
-        )
+        status = "Low Match"
 
-    suggestions.append(
-        "Use measurable achievements and clear action verbs in your resume."
-    )
+    return {
+        "Match Score": match_score,
+        "Status": status,
+        "Matched Skills": matched_skills,
+        "Missing Skills": missing_skills,
+        "Total Skills Matched": len(matched_skills),
+        "Total Skills Missing": len(missing_skills)
+    }
 
-    return suggestions
 
-
-# Application UI
-st.title("📄 AI-Powered Resume Analyzer")
-
-st.write(
-    "Upload your resume and enter a job description "
-    "to analyze your skills and identify skill gaps."
-)
+# ---------------- USER INPUT ----------------
 
 st.divider()
 
-# Input section
 col1, col2 = st.columns(2)
 
 with col1:
-    st.subheader("Upload Resume")
 
-    resume_file = st.file_uploader(
-        "Upload PDF, DOCX or TXT file",
-        type=["pdf", "docx", "txt"]
+    st.subheader("📂 Upload Resumes")
+
+    uploaded_files = st.file_uploader(
+        "Select multiple resumes",
+        type=["pdf", "docx", "txt"],
+        accept_multiple_files=True
     )
+
+    if uploaded_files:
+
+        st.success(
+            f"{len(uploaded_files)} resumes uploaded!"
+        )
+
+        for file in uploaded_files:
+            st.write("📄", file.name)
+
 
 with col2:
-    st.subheader("Job Description")
+
+    st.subheader("💼 Job Description")
 
     job_description = st.text_area(
-        "Paste the job description here",
-        height=200,
-        placeholder="Enter job requirements, skills and responsibilities..."
+        "Paste the job description",
+        height=250,
+        placeholder="Enter job requirements, skills and qualifications..."
     )
 
-# Analyze button
-if st.button("Analyze Resume", type="primary"):
 
-    if resume_file is None:
-        st.error("Please upload your resume.")
+# ---------------- BULK ANALYSIS ----------------
+
+st.divider()
+
+if st.button(
+    "🚀 Analyze All Resumes",
+    use_container_width=True
+):
+
+    if not uploaded_files:
+
+        st.error("Please upload at least one resume.")
 
     elif not job_description.strip():
+
         st.error("Please enter a job description.")
 
     else:
-        try:
-            resume_text = extract_resume(resume_file)
 
-            if not resume_text.strip():
-                st.error("Could not extract text from the uploaded resume.")
+        results = []
 
-            else:
-                resume_skills = extract_skills(resume_text)
-                job_skills = extract_skills(job_description)
+        progress = st.progress(0)
 
-                missing_skills = [
-                    skill for skill in job_skills
-                    if skill not in resume_skills
-                ]
+        status_text = st.empty()
 
-                similarity = calculate_similarity(
+        for index, uploaded_file in enumerate(uploaded_files):
+
+            status_text.write(
+                f"Analysing {uploaded_file.name}..."
+            )
+
+            try:
+
+                resume_text = extract_resume_text(
+                    uploaded_file
+                )
+
+                if not resume_text.strip():
+
+                    st.warning(
+                        f"No readable text found in {uploaded_file.name}"
+                    )
+
+                    continue
+
+                analysis = analyze_resume(
                     resume_text,
                     job_description
                 )
 
-                suggestions = generate_suggestions(
-                    missing_skills,
-                    similarity
+                results.append({
+
+                    "Candidate": uploaded_file.name,
+
+                    "Match Score (%)":
+                        analysis["Match Score"],
+
+                    "Status":
+                        analysis["Status"],
+
+                    "Matched Skills":
+                        ", ".join(analysis["Matched Skills"]),
+
+                    "Missing Skills":
+                        ", ".join(analysis["Missing Skills"]),
+
+                    "Skills Matched":
+                        analysis["Total Skills Matched"],
+
+                    "Skills Missing":
+                        analysis["Total Skills Missing"]
+
+                })
+
+            except Exception as e:
+
+                st.error(
+                    f"Error analysing {uploaded_file.name}: {e}"
                 )
 
-                st.success("Resume analysis completed!")
+            progress.progress(
+                (index + 1) / len(uploaded_files)
+            )
 
-                st.divider()
+        status_text.empty()
 
-                # Similarity score
-                st.subheader("Resume Match Score")
+        if results:
 
-                st.metric(
-                    label="Job Description Similarity",
-                    value=f"{similarity}%"
-                )
+            df = pd.DataFrame(results)
 
-                st.progress(similarity / 100)
+            df = df.sort_values(
+                by="Match Score (%)",
+                ascending=False
+            ).reset_index(drop=True)
 
-                # Skills analysis
-                st.subheader("Skills Analysis")
+            df.insert(
+                0,
+                "Rank",
+                range(1, len(df) + 1)
+            )
 
-                col1, col2 = st.columns(2)
+            st.session_state["results"] = df
 
-                with col1:
-                    st.write("✅ Skills Found in Resume")
+            st.success(
+                f"Successfully analysed {len(df)} resumes!"
+            )
 
-                    if resume_skills:
-                        for skill in resume_skills:
-                            st.write(f"- {skill}")
-                    else:
-                        st.write("No matching skills found.")
+        else:
 
-                with col2:
-                    st.write("⚠️ Missing Skills")
+            st.warning(
+                "No resumes could be analysed successfully."
+            )
 
-                    if missing_skills:
-                        for skill in missing_skills:
-                            st.write(f"- {skill}")
-                    else:
-                        st.write("No missing skills from the detected list.")
 
-                # Suggestions
-                st.divider()
-                st.subheader("Improvement Suggestions")
+# ---------------- DISPLAY RESULTS ----------------
 
-                for suggestion in suggestions:
-                    st.info(suggestion)
+if "results" in st.session_state:
 
-                # JSON output
-                result = {
-                    "resume_skills": resume_skills,
-                    "job_skills": job_skills,
-                    "missing_skills": missing_skills,
-                    "similarity_score": similarity,
-                    "improvement_suggestions": suggestions
-                }
+    df = st.session_state["results"]
 
-                st.divider()
-                st.subheader("Extracted Results (JSON)")
+    st.divider()
 
-                st.json(result)
+    st.header("🏆 Candidate Rankings")
 
-                st.download_button(
-                    label="Download Analysis JSON",
-                    data=json.dumps(result, indent=4),
-                    file_name="resume_analysis.json",
-                    mime="application/json"
-                )
+    col1, col2, col3 = st.columns(3)
 
-        except Exception as e:
-            st.error(f"An error occurred: {e}")
+    col1.metric(
+        "Total Candidates",
+        len(df)
+    )
+
+    col2.metric(
+        "Highest Match",
+        f"{df['Match Score (%)'].max()}%"
+    )
+
+    col3.metric(
+        "Average Match",
+        f"{df['Match Score (%)'].mean():.2f}%"
+    )
+
+    st.dataframe(
+        df,
+        use_container_width=True,
+        hide_index=True
+    )
+
+    # Individual candidate reports
+
+    st.header("📊 Individual Candidate Analysis")
+
+    for _, row in df.iterrows():
+
+        with st.expander(
+            f"Rank {row['Rank']} - {row['Candidate']} "
+            f"({row['Match Score (%)']}%)"
+        ):
+
+            st.write(
+                "**Status:**",
+                row["Status"]
+            )
+
+            st.write(
+                "**Matched Skills:**",
+                row["Matched Skills"] or "None detected"
+            )
+
+            st.write(
+                "**Missing Skills:**",
+                row["Missing Skills"] or "None detected"
+            )
+
+            st.write(
+                "**Skills Matched:**",
+                row["Skills Matched"]
+            )
+
+            st.write(
+                "**Skills Missing:**",
+                row["Skills Missing"]
+            )
+
+    # Excel download
+
+    st.divider()
+
+    st.subheader("⬇️ Download Results")
+
+    excel_file = io.BytesIO()
+
+    with pd.ExcelWriter(
+        excel_file,
+        engine="openpyxl"
+    ) as writer:
+
+        df.to_excel(
+            writer,
+            index=False,
+            sheet_name="Candidate Rankings"
+        )
+
+    st.download_button(
+        label="Download Excel Report",
+        data=excel_file.getvalue(),
+        file_name="Resume_Analysis_Results.xlsx",
+        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        use_container_width=True
+    )
+
+st.divider()
+
+st.caption(
+    "AI-Powered Resume Analyzer | Python | Streamlit | Machine Learning"
+)
+
+
